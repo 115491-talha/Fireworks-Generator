@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Fireworks Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Use a dramatic dark background for the fireworks display */
+        body {
+            background-color: #0d0d1a;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', sans-serif;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+        }
+        #fireworksCanvas {
+            display: block;
+            background: transparent;
+            /* Ensures the canvas takes up the full viewport */
+        }
+        .info-overlay {
+            position: absolute;
+            top: 1rem;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 0.5rem 1rem;
+            background-color: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(5px);
+            border-radius: 0.5rem;
+            pointer-events: none; /* Allows clicks to pass through to the canvas */
+            text-align: center;
+            font-size: 0.875rem;
+            opacity: 0.7;
+        }
+        @media (max-width: 640px) {
+            .info-overlay {
+                font-size: 0.75rem;
+                padding: 0.4rem 0.8rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="info-overlay shadow-lg">
+        Click or tap anywhere on the screen to launch a new firework!
+    </div>
+
+    <canvas id="fireworksCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // --- Core Setup ---
+
+        const fireworks = [];
+        const particles = [];
+        const gravity = 0.04;
+        const friction = 0.99;
+        const TAU = Math.PI * 2;
+        const colors = [
+            '#ff4500', // Red-Orange
+            '#ffd700', // Gold
+            '#1e90ff', // Blue
+            '#ff69b4', // Hot Pink
+            '#00ff7f', // Spring Green
+            '#da70d6', // Orchid
+            '#f0e68c', // Khaki (soft yellow)
+        ];
+
+        function setCanvasSize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+
+        window.addEventListener('resize', setCanvasSize);
+        setCanvasSize();
+
+        // --- Utility Functions ---
+
+        /**
+         * Returns a random number within a range.
+         * @param {number} min
+         * @param {number} max
+         * @returns {number}
+         */
+        function rand(min, max) {
+            return Math.random() * (max - min) + min;
+        }
+
+        /**
+         * Gets a random color from the predefined palette.
+         * @returns {string}
+         */
+        function getRandomColor() {
+            return colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        // --- Particle Class (Explosion pieces) ---
+
+        class Particle {
+            constructor(x, y, color, angle, speed) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                // Calculate velocity based on angle and speed
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.alpha = 1;
+                this.life = 100; // Total life duration
+                this.decay = rand(0.01, 0.05); // Rate of alpha decay
+            }
+
+            update() {
+                // Apply friction to slow down particles
+                this.vx *= friction;
+                this.vy *= friction;
+                // Apply gravity
+                this.vy += gravity;
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+                // Fade out
+                this.alpha -= this.decay;
+                this.life--;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 1.5, 0, TAU); // Draw a small particle dot
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // --- Firework Class (The ascending rocket) ---
+
+        class Firework {
+            constructor(startX, targetX, targetY) {
+                this.x = startX;
+                this.y = canvas.height; // Start at the bottom
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.distX = this.targetX - this.x;
+                this.distY = this.targetY - this.y;
+                this.distanceToTarget = Math.sqrt(this.distX * this.distX + this.distY * this.distY);
+                this.angle = Math.atan2(this.distY, this.distX);
+                this.speed = 4;
+                this.vx = Math.cos(this.angle) * this.speed;
+                this.vy = Math.sin(this.angle) * this.speed;
+
+                this.color = getRandomColor();
+                this.exploded = false;
+                this.trail = [];
+                this.maxTrail = 3;
+            }
+
+            update(index) {
+                // Check if the firework has passed its target
+                const currentDist = Math.sqrt(
+                    (this.targetX - this.x) * (this.targetX - this.x) +
+                    (this.targetY - this.y) * (this.targetY - this.y)
+                );
+
+                if (currentDist < 5 || this.y < this.targetY) {
+                    // Explode!
+                    if (!this.exploded) {
+                        this.explode();
+                        this.exploded = true;
+                        fireworks.splice(index, 1);
+                    }
+                } else {
+                    // Move the firework projectile
+                    this.x += this.vx;
+                    this.y += this.vy;
+
+                    // Update trail
+                    this.trail.unshift({ x: this.x, y: this.y });
+                    if (this.trail.length > this.maxTrail) {
+                        this.trail.pop();
+                    }
+                }
+            }
+
+            explode() {
+                const particleCount = rand(80, 150);
+                const explosionColor = this.color;
+                const speed = rand(2, 5);
+
+                for (let i = 0; i < particleCount; i++) {
+                    // Spread particles in a full circle (0 to 2*PI)
+                    const angle = rand(0, TAU);
+                    particles.push(new Particle(this.x, this.y, explosionColor, angle, speed));
+                }
+            }
+
+            draw() {
+                // Draw the main projectile (the head of the rocket)
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 2, 0, TAU);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+
+                // Draw the trail
+                ctx.save();
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                this.trail.forEach((p, i) => {
+                    ctx.lineTo(p.x, p.y);
+                });
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // --- Main Game Loop ---
+
+        function update() {
+            // Update and clean up fireworks
+            for (let i = fireworks.length - 1; i >= 0; i--) {
+                fireworks[i].update(i);
+            }
+
+            // Update and clean up particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                if (particles[i].life <= 0 || particles[i].alpha <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        function draw() {
+            // Create a fading trail effect by drawing a translucent black rectangle
+            // This is crucial for the visual persistence of the firework explosion.
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.globalCompositeOperation = 'lighter'; // Makes overlapping colors brighter
+
+            // Draw all active entities
+            fireworks.forEach(f => f.draw());
+            particles.forEach(p => p.draw());
+        }
+
+        function loop() {
+            requestAnimationFrame(loop);
+            update();
+            draw();
+        }
+
+        // Start the animation loop when the window loads
+        window.onload = loop;
+
+
+        // --- Interaction Handler ---
+
+        /**
+         * Launches a firework from the bottom center towards the click/tap coordinates.
+         * @param {number} x
+         * @param {number} y
+         */
+        function launchFirework(x, y) {
+            // We want the firework to launch from the bottom center of the screen
+            const startX = canvas.width / 2;
+            const startY = canvas.height;
+
+            // Ensure the target is above the launch point
+            const targetY = Math.max(y, canvas.height * 0.1); // Prevent explosion near the floor
+
+            fireworks.push(new Firework(startX, x, targetY));
+        }
+
+        // Add event listeners for mouse clicks and touch taps
+        canvas.addEventListener('click', (e) => {
+            launchFirework(e.clientX, e.clientY);
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            // Prevent scrolling on touch
+            e.preventDefault();
+            const touch = e.touches[0];
+            launchFirework(touch.clientX, touch.clientY);
+        });
+
+    </script>
+</body>
+</html>
